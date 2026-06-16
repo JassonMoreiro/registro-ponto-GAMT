@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Arraiá do GAMT - Registro de Ponto</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
+  
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+
+  <style>
+    :root { --gamt-orange: #07227a; --arrai-yellow: #1c51b3; --card-bg: #ffffff; }
+    body {
+      font-family: 'Inter', sans-serif; margin: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; min-height: 100vh;
+background: #333 url("fds01_arraia2026.jpeg") no-repeat center center fixed;
+      background-size: cover;
+    }
+    body::before { content: ""; position: fixed; width: 100%; height: 100%; background: rgba(0,0,0,0.3); z-index: 0; }
+    .logo-header { z-index: 10; margin-bottom: -10px; text-align: center; }
+    .logo-header img { max-width: 280px; }
+    .card {
+      background: var(--card-bg); width: 95%; max-width: 480px; padding: 30px 40px 40px;
+      border-radius: 35px; text-align: center; border: 8px solid var(--arrai-yellow);
+      z-index: 10; box-sizing: border-box;
+    }
+    .clock { font-size: 3.5rem; font-weight: 700; margin: 10px 0; }
+    .camera-box {
+      position: relative; width: 100%; height: 240px; margin: 10px 0 20px;
+      border: 4px solid var(--arrai-yellow); border-radius: 15px; overflow: hidden; background: #000;
+    }
+    video { width: 100%; height: 100%; object-fit: cover; }
+    canvas#overlay { position: absolute; top: 0; left: 0; z-index: 11; pointer-events: none; }
+    input {
+      width: 100%; padding: 18px; border-radius: 15px; font-size: 1.5rem;
+      text-align: center; box-sizing: border-box; border: 2px solid #eee; margin-bottom: 10px; outline: none;
+    }
+    .btn {
+      width: 100%; padding: 20px; background: linear-gradient(135deg, var(--gamt-orange), #07227a);
+      color: white; border: none; border-radius: 15px; font-weight: 700; font-size: 1.2rem; 
+      cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px;
+    }
+    .spinner {
+      width: 20px; height: 20px; border: 3px solid rgba(255,255,255,0.3);
+      border-radius: 50%; border-top-color: #fff; animation: spin 1s linear infinite; display: none;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-toast { background: var(--gamt-orange) !important; font-weight: bold !important; border-radius: 10px !important; }
+    .link-cadastro { margin-top: 15px; font-size: 12px; color: #666; text-decoration: underline; cursor: pointer; display: block; }
+    #area-cadastro { display: none; margin-top: 15px; padding: 10px; background: #f9f9f9; border-radius: 15px; width: 100%; box-sizing: border-box; }
+    #area-cadastro iframe { width: 100%; height: 520px; border: 0; border-radius: 10px; }
+  </style>
+</head>
+<body>
+
+  <div class="logo-header"><img src="https://lh3.googleusercontent.com/d/109Ff6Nofkvnt6-OS2EemG8wqCk51nXmw"></div>
+  <p>
+  <div class="card">
+    <div class="clock" id="relogio">00:00:00</div>
+    <div class="camera-box">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="status-rosto" style="position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:12;text-align:center;color:#fff;font-weight:700;background:rgba(0,0,0,0.35);padding:6px 10px;border-radius:10px;pointer-events:none;font-size:14px;display:inline-block;max-width:95%;">
+        Mostre o rosto e escreva seu CPF...
+      </div>
+    </div>
+    <input type="tel" id="cpf" inputmode="numeric" pattern="[0-9]*" placeholder="000.000.000-00" maxlength="14" autocomplete="off">
+    <button id="btn" class="btn" onclick="registrar()" style="opacity:1">
+      <div id="loaderBtn" class="spinner"></div>
+      <span id="btnText">REGISTRAR PONTO</span>
+    </button>
+    <div class="link-cadastro" id="link-cadastro" onclick="toggleCadastro()">Caso não tenha Cadastro, clique aqui</div>
+    <div id="area-cadastro">
+      <iframe
+        src="https://docs.google.com/forms/d/e/1FAIpQLSdvZHufaSxF393wAk3s14tDaGIa_HszK5ut-rq4nFvR1XERWQ/viewform?embedded=true"
+        width="640"
+        height="520"
+        frameborder="0"
+        marginheight="0"
+        marginwidth="0"
+      >Carregando…</iframe>
+    </div>
+  </div>
+  <canvas id="canvas-hidden" style="display:none;"></canvas>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbzQn1PeW01-TAwncp_G7Ws8CkZfM0ieVDw6eArAiJ1TwaUsDqeAsvFL5W1u0W_yE4azvw/exec";
+
+/* ===== Fila Offline (rede instável) ===== */
+const QUEUE_KEY = 'gamt_ponto_queue_v1';
+const QUEUE_MAX = 200;
+
+function getQueue() {
+  try {
+    const raw = localStorage.getItem(QUEUE_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function setQueue(queue) {
+  localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+}
+
+function gerarClientRequestId() {
+  return `${Date.now()}_${Math.random().toString(16).slice(2)}`;
+}
+
+function enqueueOffline(cpf) {
+  const queue = getQueue();
+  const item = {
+    cpf,
+    ts: Date.now(),
+    clientRequestId: gerarClientRequestId(),
+    tentativas: 0
+  };
+
+  queue.push(item);
+
+  // Limita a fila
+  if (queue.length > QUEUE_MAX) {
+    queue.splice(0, queue.length - QUEUE_MAX);
+  }
+
+  setQueue(queue);
+  return item;
+}
+
+async function sendItem(item) {
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    body: JSON.stringify({ id: item.cpf, clientRequestId: item.clientRequestId })
+  });
+
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error('Resposta inválida do servidor');
+  }
+
+  return data;
+}
+
+async function syncQueue() {
+  if (!navigator.onLine) return;
+
+  const queue = getQueue();
+  if (!queue.length) return;
+
+  // Envia um por vez
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+
+    try {
+      const data = await sendItem(current);
+
+      if (data && data.sucesso) {
+        const latest = getQueue();
+        const idx = latest.findIndex(x => x.clientRequestId === current.clientRequestId);
+        if (idx >= 0) {
+          latest.splice(idx, 1);
+          setQueue(latest);
+        }
+      } else {
+        // falha lógica do servidor: mantém na fila
+        const latest = getQueue();
+        const idx = latest.findIndex(x => x.clientRequestId === current.clientRequestId);
+        if (idx >= 0) {
+          latest[idx].tentativas = (latest[idx].tentativas || 0) + 1;
+          setQueue(latest);
+        }
+      }
+    } catch {
+      // rede pode ter caído no meio
+      return;
+    }
+  }
+}
+
+window.addEventListener('online', () => {
+  Toastify({
+    text: 'Internet voltou. Enviando pendências...',
+    duration: 3000,
+    gravity: 'top',
+    position: 'center',
+    style: { background: '#07227a', borderRadius: '10px' }
+  }).showToast();
+  syncQueue();
+});
+
+window.addEventListener('load', () => {
+  setTimeout(() => syncQueue(), 1000);
+});
+
+
+/* ===== Fim fila offline ===== */
+
+
+// Som de confirmação
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+
+let faceDetected = false;
+function falar(texto) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'pt-BR';
+    u.rate = 1;
+    u.pitch = 1;
+    window.speechSynthesis.speak(u);
+  } catch (e) {
+    console.error('Erro TTS', e);
+  }
+}
+
+function tocarSucesso(nome) {
+  const n = (nome || '').trim();
+  if (n) falar(`Registro confirmado ${n}`);
+  else falar('Registro confirmado');
+}
+function tocarErro() {
+  falar('Registro não confirmado');
+}
+
+
+setInterval(() => {
+  document.getElementById('relogio').innerText = new Date().toLocaleTimeString('pt-BR');
+}, 1000);
+
+async function iniciar() {
+  const video = document.getElementById('video');
+  const canvasOverlay = document.getElementById('overlay');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
+    video.srcObject = stream;
+    video.onplay = async () => {
+      const displaySize = { width: video.offsetWidth, height: video.offsetHeight };
+      faceapi.matchDimensions(canvasOverlay, displaySize);
+      await faceapi.nets.tinyFaceDetector.loadFromUri('https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights');
+
+      let isProcessing = false;
+      setInterval(async () => {
+        if (isProcessing || video.paused || video.ended) return;
+        isProcessing = true;
+        const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 96, scoreThreshold: 0.2 }));
+        const ctx = canvasOverlay.getContext('2d');
+        ctx.clearRect(0, 0, canvasOverlay.width, canvasOverlay.height);
+        faceapi.draw.drawDetections(canvasOverlay, faceapi.resizeResults(detections, displaySize));
+        // Importante: não bloquear o botão de registrar por falta de rosto.
+
+        const btn = document.getElementById('btn');
+        const btnText = document.getElementById('btnText');
+        const hasFace = detections.length > 0;
+
+        if (hasFace !== faceDetected) {
+          faceDetected = hasFace;
+
+          const status = document.getElementById('status-rosto');
+          if (status) {
+            status.innerText = hasFace
+              ? 'Rosto detectado!'
+              : 'Mostre o rosto e escreva seu CPF...';
+          }
+        }
+        isProcessing = false;
+      }, 250); 
+    };
+  } catch (e) { console.error("Erro câmera."); }
+}
+
+window.addEventListener('load', iniciar);
+window.addEventListener('click', () => audioCtx.resume(), { once: true });
+
+document.getElementById('cpf').addEventListener('input', function(e) {
+  let v = e.target.value.replace(/\D/g, ''); 
+  if (v.length > 11) v = v.slice(0,11);
+  if (v.length > 9) v = v.replace(/(\d{3})(\d{3})(\d{3})(\d{1,2})/, "$1.$2.$3-$4");
+  else if (v.length > 6) v = v.replace(/(\d{3})(\d{3})(\d{1,3})/, "$1.$2.$3");
+  else if (v.length > 3) v = v.replace(/(\d{3})(\d{1,3})/, "$1.$2");
+  e.target.value = v;
+});
+
+function toggleCadastro() {
+  const area = document.getElementById('area-cadastro');
+  area.style.display = (area.style.display === 'block') ? 'none' : 'block';
+}
+
+// NOTE: constantes de fila já estão definidas uma vez acima (evita redeclare)
+
+// --- trecho duplicado removido ---
+
+
+async function registrar() {
+  const cpfField = document.getElementById('cpf');
+  const cpf = cpfField.value.replace(/\D/g, '');
+  if (cpf.length < 11) return alert("CPF incompleto!");
+
+  const btn = document.getElementById('btn');
+  const btnText = document.getElementById('btnText');
+  const loaderBtn = document.getElementById('loaderBtn');
+
+  btn.disabled = true;
+  btnText.innerText = "PROCESSANDO...";
+  loaderBtn.style.display = "block";
+
+  const toastLoading = Toastify({
+    text: navigator.onLine ? "Registrando ponto..." : "Sem internet. Salvando para envio...",
+    duration: -1,
+    gravity: "top",
+    position: "center",
+    className: "loading-toast"
+  }).showToast();
+
+  try {
+    // Se estiver offline, enfileira e sai
+    if (!navigator.onLine) {
+      const item = enqueueOffline(cpf);
+      toastLoading.hideToast();
+      Toastify({
+        text: `Sem internet. Registrado e será enviado quando voltar. (${getQueue().length} pendências)` ,
+        duration: 6000,
+        gravity: 'top',
+        position: 'center',
+        style: { background: '#1c51b3', borderRadius: '10px' }
+      }).showToast();
+      tocarSucesso('');
+      cpfField.value = '';
+      return;
+    }
+
+const res = await fetch(API_URL, { method: "POST", body: JSON.stringify({ id: cpf, clientRequestId: gerarClientRequestId() }) });
+    const data = await res.json();
+
+    toastLoading.hideToast();
+    Toastify({
+      text: data.sucesso ? data.mensagemPersonalizada : data.mensagem,
+      duration: 5000,
+      gravity: "top",
+      position: "center",
+      style: { background: data.sucesso ? "#28a745" : "#dc3545", borderRadius: "10px" }
+    }).showToast();
+
+    if (data.sucesso) {
+      cpfField.value = '';
+      const nomeConfirmado = data && (data.nome || data.NOME || data.inputNome);
+      tocarSucesso(nomeConfirmado);
+    } else {
+      tocarErro();
+    }
+  } catch (e) {
+    // Se falhou por instabilidade: enfileira
+    toastLoading.hideToast();
+    const item = enqueueOffline(cpf);
+    Toastify({
+      text: `Falha de conexão. Registrado offline e será enviado quando a internet voltar. (${getQueue().length} pendências)`,
+      duration: 6000,
+      gravity: 'top',
+      position: 'center',
+      style: { background: '#1c51b3', borderRadius: '10px' }
+    }).showToast();
+    tocarSucesso('');
+    cpfField.value = '';
+  } finally {
+    btn.disabled = false;
+    btnText.innerText = "REGISTRAR PONTO";
+    loaderBtn.style.display = "none";
+  }
+}
+
+</script>
+</body>
+</html>
